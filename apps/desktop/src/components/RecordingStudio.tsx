@@ -53,6 +53,7 @@ export function RecordingStudio({
   canNextClip = true,
   dubReady = false,
   voiceEffect,
+  canEditTake = true,
   onSaveTake,
   onUpdateTakeGain,
   onResolveTakeUrl,
@@ -63,7 +64,7 @@ export function RecordingStudio({
   takes: RecordingTake[]
   onChanged: () => Promise<void>
   onHearClip: () => void
-  onStopClip: () => void
+  onStopClip: (reason?: 'recording-ended') => void
   clipPlaying: boolean
   canHearClip: boolean
   maxDurationSeconds: number | null
@@ -84,6 +85,7 @@ export function RecordingStudio({
   canNextClip?: boolean
   dubReady?: boolean
   voiceEffect?: VoiceEffect
+  canEditTake?: boolean
   onSaveTake?: (input: {
     dialogueId: string
     mimeType: string
@@ -145,7 +147,7 @@ export function RecordingStudio({
       ? appliedGain.value
       : (selectedTake?.gainDb ?? 0)
   async function saveTakeGain() {
-    if (!selectedTake || takeGainDb === previewGainDb) return
+    if (!canEditTake || !selectedTake || takeGainDb === previewGainDb) return
     const takeId = selectedTake.id
     const gainDb = takeGainDb
     setAppliedGain({ takeId, value: gainDb })
@@ -290,10 +292,7 @@ export function RecordingStudio({
       : savedDuration
   }
 
-  function recordingTimelinePosition(
-    audio: HTMLAudioElement,
-    finished = false,
-  ): number {
+  function recordingTimelinePosition(audio: HTMLAudioElement): number {
     if (!selectedTake) return 0
     const playbackEnd = recordingPlaybackEnd(audio)
     const takeEnd = selectedTake.offsetSeconds + playbackEnd
@@ -303,9 +302,8 @@ export function RecordingStudio({
       : 0
     const visualEnd =
       guideEnd && Math.abs(takeEnd - guideEnd) <= tolerance ? guideEnd : takeEnd
-    const progress = finished
-      ? 1
-      : playbackEnd > 0
+    const progress =
+      playbackEnd > 0
         ? Math.min(1, Math.max(0, audio.currentTime / playbackEnd))
         : 1
     return (
@@ -320,8 +318,7 @@ export function RecordingStudio({
     stopRecordingPlayhead()
     audio.pause()
     setPlayingRecordingKey(null)
-    onStopClip()
-    onRecordingProgress(recordingTimelinePosition(audio, true))
+    onStopClip('recording-ended')
   }
 
   function startRecordingPlayhead() {
@@ -436,7 +433,7 @@ export function RecordingStudio({
           </span>
         )}
       </div>
-      {selectedTake && (!onSaveTake || onUpdateTakeGain) && (
+      {selectedTake && canEditTake && (!onSaveTake || onUpdateTakeGain) && (
         <label className="mt-4 block text-xs text-muted-foreground">
           Recorded track volume · {takeGainDb > 0 ? '+' : ''}
           {takeGainDb} dB
@@ -494,6 +491,7 @@ export function RecordingStudio({
             onClick={startRecording}
             disabled={
               !assigned ||
+              !canEditTake ||
               recorder.status !== 'idle' ||
               saving ||
               !maxDurationSeconds
@@ -746,18 +744,7 @@ export function RecordingStudio({
         {saving && (
           <span className="text-sm text-primary">Saving recording…</span>
         )}
-        {recorder.status === 'recording' && (
-          <span className="flex items-center gap-2 text-sm text-primary">
-            <span className="size-2 animate-pulse rounded-full bg-red-400" />{' '}
-            Recording · level {Math.round(recorder.level * 100)}%
-          </span>
-        )}
       </div>
-      {!maxDurationSeconds && (
-        <p className="mt-3 text-xs text-muted-foreground">
-          Preparing the video and source clip length before recording…
-        </p>
-      )}
       {selectedTakeUrl && (
         <audio
           ref={recordingAudioRef}

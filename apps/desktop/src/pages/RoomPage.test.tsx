@@ -41,6 +41,24 @@ const project: DubbingProject = {
   enabledCharacterIds: [],
 }
 
+async function loadSessionMedia(container: HTMLElement) {
+  const video = await waitFor(() => {
+    const element = container.querySelector<HTMLVideoElement>('video[src]')
+    expect(element).not.toBeNull()
+    return element!
+  })
+  const audio = await waitFor(() => {
+    const element = container.querySelector<HTMLAudioElement>('audio[src^="studio-media://room/asset/"]')
+    expect(element).not.toBeNull()
+    return element!
+  })
+  Object.defineProperty(video, 'duration', { configurable: true, value: 30 })
+  Object.defineProperty(audio, 'duration', { configurable: true, value: 2 })
+  fireEvent.loadedMetadata(video)
+  fireEvent.loadedMetadata(audio)
+  return { video, audio }
+}
+
 afterEach(() => {
   cleanup()
   for (const toast of getErrorToasts()) dismissErrorToast(toast.id)
@@ -1036,6 +1054,8 @@ it('advances the room waveform from audio frames without reloading it', async ()
     </MemoryRouter>,
   )
   const button = await screen.findByRole('button', { name: 'Hear clip' })
+  const { video, audio } = await loadSessionMedia(container)
+  Object.defineProperty(audio, 'paused', { configurable: true, value: false })
   await waitFor(() => expect(button).toBeEnabled())
   await waitFor(() => expect(roomGetWaveform).toHaveBeenCalledTimes(1))
   expect(
@@ -1050,11 +1070,11 @@ it('advances the room waveform from audio frames without reloading it', async ()
   )
   const videoPlay = vi.fn().mockResolvedValue(undefined)
   const audioPlay = vi.fn().mockResolvedValue(undefined)
-  Object.defineProperty(container.querySelector('video')!, 'play', {
+  Object.defineProperty(video, 'play', {
     configurable: true,
     value: videoPlay,
   })
-  Object.defineProperty(container.querySelector('audio')!, 'play', {
+  Object.defineProperty(audio, 'play', {
     configurable: true,
     value: audioPlay,
   })
@@ -1068,7 +1088,6 @@ it('advances the room waveform from audio frames without reloading it', async ()
   expect(videoPlay).not.toHaveBeenCalled()
   expect(audioPlay).toHaveBeenCalledOnce()
   await waitFor(() => expect(frames.length).toBeGreaterThan(0))
-  const audio = container.querySelector('audio')!
   audio.currentTime = 0.5
   act(() => frames.shift()?.(0))
   expect(
@@ -1395,7 +1414,7 @@ it('keeps room clip and recording playback exclusive', async () => {
     fileRef: 'take.webm',
     mimeType: 'audio/webm',
     durationSeconds: 1,
-    offsetSeconds: 0,
+    offsetSeconds: 0.25,
     createdAt: '2026-01-01T00:00:00.000Z',
     selected: true,
   }
@@ -1453,20 +1472,19 @@ it('keeps room clip and recording playback exclusive', async () => {
   expect(gainSlider).toHaveAttribute('min', '-24')
   expect(gainSlider).toHaveAttribute('max', '24')
   const hearClip = await screen.findByRole('button', { name: 'Hear clip' })
+  const { video, audio: originalAudio } = await loadSessionMedia(container)
   await waitFor(() => expect(hearClip).toBeEnabled())
   const playRecording = await screen.findByRole('button', {
     name: 'Play recording',
   })
   await waitFor(() => expect(playRecording).toBeEnabled())
   fireEvent.click(hearClip)
-  const originalAudio = container.querySelector<HTMLAudioElement>(
-    'audio[src^="studio-media://room/asset/"]',
-  )!
   pause.mockClear()
   await act(async () => {
     fireEvent.click(playRecording)
   })
   expect(pause.mock.instances).toContain(originalAudio)
+  expect(video.currentTime).toBeCloseTo(pack.dialogues[0].timestampSeconds + take.offsetSeconds)
   const recordingAudio = container.querySelector<HTMLAudioElement>(
     'audio[src="studio-media://room/take"]',
   )!

@@ -1,4 +1,10 @@
-import { useEffect, useRef, useState, type ComponentProps } from 'react'
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type ComponentProps,
+} from 'react'
 import {
   ArrowLeft,
   ChevronDown,
@@ -90,7 +96,15 @@ export function BrowsePacksPage() {
   const catalogUrl = `/browse${query}`
   const id = Number(packId)
   const scrollRef = useRef<HTMLDivElement>(null)
+  const catalogScroll = useRef<{ url: string; top: number }>(null)
   const { favourites, toggleFavourite } = usePackFavourites()
+
+  const restoreCatalogScroll = useCallback(() => {
+    const saved = catalogScroll.current
+    if (scrollRef.current && saved?.url === catalogUrl) {
+      scrollRef.current.scrollTop = saved.top
+    }
+  }, [catalogUrl])
 
   function changeFilter(
     field: 'page' | 'category' | 'favourites' | 'order' | 'q',
@@ -101,6 +115,7 @@ export function BrowsePacksPage() {
     if (value !== undefined && !(field === 'page' && value === 1))
       next.set(field, String(value))
     else next.delete(field)
+    catalogScroll.current = null
     if (scrollRef.current) scrollRef.current.scrollTop = 0
     setParams(next)
   }
@@ -111,6 +126,16 @@ export function BrowsePacksPage() {
         key={packId ?? 'catalog'}
         ref={scrollRef}
         className="h-dvh overflow-y-auto"
+        onScroll={
+          packId === undefined
+            ? (event) => {
+                catalogScroll.current = {
+                  url: catalogUrl,
+                  top: event.currentTarget.scrollTop,
+                }
+              }
+            : undefined
+        }
       >
         <div className="mx-auto max-w-6xl px-6 py-6 sm:px-10">
           <header className="flex items-center border-b border-border pb-4">
@@ -131,6 +156,7 @@ export function BrowsePacksPage() {
                 searchTerm={searchTerm}
                 query={query}
                 favourites={favourites}
+                onResultsReady={restoreCatalogScroll}
                 onPageChange={(next) => changeFilter('page', next)}
                 onCategoryChange={(next) => changeFilter('category', next)}
                 onOrderChange={(next) => changeFilter('order', next)}
@@ -174,6 +200,7 @@ function PackCatalog({
   searchTerm,
   query,
   favourites,
+  onResultsReady,
   onPageChange,
   onCategoryChange,
   onOrderChange,
@@ -188,6 +215,7 @@ function PackCatalog({
   searchTerm: string
   query: string
   favourites: OnlinePackListing[]
+  onResultsReady: () => void
   onPageChange: (page: number) => void
   onCategoryChange: (category?: number) => void
   onOrderChange: (order?: OnlinePackOrder) => void
@@ -337,6 +365,7 @@ function PackCatalog({
         searchTerm={searchTerm}
         query={query}
         favourites={favourites}
+        onResultsReady={onResultsReady}
         onPageChange={onPageChange}
         onToggleFavourite={onToggleFavourite}
       />
@@ -352,6 +381,7 @@ function CatalogResults({
   searchTerm,
   query,
   favourites,
+  onResultsReady,
   onPageChange,
   onToggleFavourite,
 }: {
@@ -362,6 +392,7 @@ function CatalogResults({
   searchTerm: string
   query: string
   favourites: OnlinePackListing[]
+  onResultsReady: () => void
   onPageChange: (page: number) => void
   onToggleFavourite: (pack: OnlinePackListing) => void
 }) {
@@ -420,6 +451,11 @@ function CatalogResults({
     : catalog.status === 'ready'
       ? catalog.result
       : undefined
+  const resultsReady = result !== undefined
+  useEffect(() => {
+    if (resultsReady) onResultsReady()
+  }, [resultsReady, onResultsReady])
+
   const saved = new Set(favourites.map((pack) => pack.id))
   const emptyMessage = searchTerm
     ? `No ${onlyFavourites ? 'favourites' : 'packs'} match your search.`
@@ -462,34 +498,36 @@ function CatalogResults({
           ) : (
             <ul className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
               {result.packs.map((pack) => (
-                <li key={pack.id} className="relative min-w-0">
-                  <Link
-                    to={`/browse/${pack.id}${query}`}
-                    className="group block h-full overflow-hidden rounded-xl border border-border bg-card transition-colors hover:border-primary/60 focus-visible:outline-2 focus-visible:outline-ring"
-                  >
-                    <PackPreview src={pack.thumbnailUrl} />
-                    <div className="p-4">
-                      <h2 className="text-base font-semibold break-words group-hover:text-primary">
-                        {pack.title}
-                      </h2>
-                      {pack.submitter && (
-                        <p className="mt-1 text-sm break-words text-muted-foreground">
-                          By {pack.submitter}
-                        </p>
-                      )}
-                      {pack.hasContentNotice && (
-                        <p className="mt-1 text-sm text-muted-foreground">
-                          Content notice on GameBanana
-                        </p>
-                      )}
-                    </div>
-                  </Link>
-                  <PackFavouriteButton
-                    title={pack.title}
-                    saved={saved.has(pack.id)}
-                    onToggle={() => onToggleFavourite(pack)}
-                    compact
-                  />
+                <li key={pack.id} className="group min-w-0">
+                  <div className="relative h-full bg-transparent group-hover:bg-accent/50 motion-safe:transition motion-safe:group-hover:-translate-y-1">
+                    <Link
+                      to={`/browse/${pack.id}${query}`}
+                      className="block h-full overflow-hidden focus-visible:outline-2 focus-visible:outline-ring"
+                    >
+                      <PackPreview src={pack.thumbnailUrl} />
+                      <div className="p-4">
+                        <h2 className="text-base font-semibold break-words group-hover:text-primary">
+                          {pack.title}
+                        </h2>
+                        {pack.submitter && (
+                          <p className="mt-1 text-sm break-words text-muted-foreground">
+                            By {pack.submitter}
+                          </p>
+                        )}
+                        {pack.hasContentNotice && (
+                          <p className="mt-1 text-sm text-muted-foreground">
+                            Content notice on GameBanana
+                          </p>
+                        )}
+                      </div>
+                    </Link>
+                    <PackFavouriteButton
+                      title={pack.title}
+                      saved={saved.has(pack.id)}
+                      onToggle={() => onToggleFavourite(pack)}
+                      compact
+                    />
+                  </div>
                 </li>
               ))}
             </ul>

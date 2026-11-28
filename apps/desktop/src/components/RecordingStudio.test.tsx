@@ -123,7 +123,7 @@ describe('recording studio controls', () => {
     )
   })
 
-  it('moves a nearly complete take smoothly onto the source end marker', async () => {
+  it('smooths the progress of a nearly complete take and reports when it ends', async () => {
     window.studio = {
       getTakeUrl: async () => 'studio-media://take/short.webm',
     } as unknown as DesktopApi
@@ -132,6 +132,7 @@ describe('recording studio controls', () => {
       () => undefined,
     )
     const onRecordingProgress = vi.fn()
+    const onStopClip = vi.fn()
     const nearCompleteTake = { ...take, durationSeconds: 0.94 }
     const { container } = render(
       <RecordingStudio
@@ -140,7 +141,7 @@ describe('recording studio controls', () => {
         takes={[nearCompleteTake]}
         onChanged={async () => undefined}
         onHearClip={vi.fn()}
-        onStopClip={vi.fn()}
+        onStopClip={onStopClip}
         clipPlaying={false}
         canHearClip
         maxDurationSeconds={1}
@@ -159,7 +160,7 @@ describe('recording studio controls', () => {
     expect(onRecordingProgress).toHaveBeenLastCalledWith(0.5)
     audio.currentTime = 0.94
     fireEvent.ended(audio)
-    expect(onRecordingProgress).toHaveBeenLastCalledWith(1)
+    expect(onStopClip).toHaveBeenCalledWith('recording-ended')
   })
 
   it('loads the processed take for recording playback when a voice effect is selected', async () => {

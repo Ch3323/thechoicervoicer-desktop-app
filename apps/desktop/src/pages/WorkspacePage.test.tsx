@@ -1,4 +1,5 @@
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -47,7 +48,7 @@ afterEach(() => {
 })
 
 describe('workspace clip preview', () => {
-  it('keeps Hear clip playing through video drift and lands on the waveform end marker', async () => {
+  it('keeps Hear clip on the audio clock through late video events', async () => {
     window.studio = {
       listProjects: async () => [project],
       listPacks: async () => [pack],
@@ -90,6 +91,17 @@ describe('workspace clip preview', () => {
       expect(screen.getByRole('button', { name: 'Hear clip' })).toBeEnabled(),
     )
     fireEvent.click(screen.getByRole('button', { name: 'Hear clip' }))
+    const playhead = container.querySelector('path[stroke="#b8ffea"]')!
+    const startPosition = playhead.getAttribute('d')
+    audio.currentTime = 0.5
+    fireEvent.timeUpdate(audio)
+    const audioPosition = playhead.getAttribute('d')
+    expect(audioPosition).not.toBe(startPosition)
+    fireEvent.playing(video)
+    expect(audio.currentTime).toBe(0.5)
+    fireEvent.timeUpdate(audio)
+    expect(playhead.getAttribute('d')).toBe(audioPosition)
+
     video.currentTime = pack.dialogues[0].timestampSeconds + 1.5
     fireEvent.timeUpdate(video)
     expect(
@@ -101,8 +113,11 @@ describe('workspace clip preview', () => {
     expect(
       screen.getByRole('button', { name: 'Hear clip' }),
     ).toBeInTheDocument()
-    const playhead = container.querySelector('path[stroke="#b8ffea"]')!
     const endMarker = container.querySelectorAll('path[stroke="#f23b9b"]')[1]
+    expect(playhead.getAttribute('d')).toBe(endMarker.getAttribute('d'))
+    video.currentTime = pack.dialogues[0].timestampSeconds + 1.2
+    fireEvent.timeUpdate(video)
+    fireEvent.ended(video)
     expect(playhead.getAttribute('d')).toBe(endMarker.getAttribute('d'))
   })
 
@@ -403,7 +418,7 @@ describe('workspace clip preview', () => {
     expect(play).toHaveBeenCalledTimes(4)
   })
 
-  it('plays a selected recording with the muted video at its timeline offset', async () => {
+  it('plays a take at its timeline offset and runs the pointer and video to the clip end', async () => {
     const take: RecordingTake = {
       id: '00000000-0000-4000-8000-000000000011',
       projectId: project.id,
@@ -455,6 +470,14 @@ describe('workspace clip preview', () => {
     Object.defineProperty(video, 'duration', { configurable: true, value: 30 })
     fireEvent.loadedMetadata(video)
     const button = await screen.findByRole('button', { name: 'Play recording' })
+    let videoPaused = true
+    Object.defineProperty(video, 'paused', { get: () => videoPaused })
+    play.mockImplementation(async function (this: HTMLMediaElement) {
+      if (this === video) videoPaused = false
+    })
+    pause.mockImplementation(function (this: HTMLMediaElement) {
+      if (this === video) videoPaused = true
+    })
     fireEvent.click(button)
     await waitFor(() => expect(play).toHaveBeenCalledTimes(2))
     expect(video.currentTime).toBeCloseTo(9.073)
@@ -478,6 +501,38 @@ describe('workspace clip preview', () => {
     expect(
       container.querySelector('path[stroke="#b8ffea"]')?.getAttribute('d'),
     ).toBe(pointerBeforeVideoEnd)
+
+    const playhead = container.querySelector('path[stroke="#b8ffea"]')!
+    const endMarker = container.querySelectorAll('path[stroke="#f23b9b"]')[1]
+    expect(pointerBeforeVideoEnd).not.toBe(endMarker.getAttribute('d'))
+    const frames: FrameRequestCallback[] = []
+    vi.spyOn(globalThis, 'requestAnimationFrame').mockImplementation((frame) =>
+      frames.push(frame),
+    )
+    fireEvent.ended(recordingAudio)
+    expect(playhead.getAttribute('d')).toBe(pointerBeforeVideoEnd)
+    expect(video.paused).toBe(false)
+    fireEvent.pause(video)
+    fireEvent.timeUpdate(video)
+    fireEvent.timeUpdate(recordingAudio)
+    act(() => frames.shift()!(1000))
+    act(() => frames.shift()!(1150))
+    const pointerX = (path: Element) =>
+      Number.parseFloat(path.getAttribute('d')!.slice(1))
+    expect(pointerX(playhead)).toBeCloseTo(920)
+    expect(pointerX(playhead)).toBeLessThan(pointerX(endMarker))
+    act(() => frames.shift()!(1300))
+    expect(playhead.getAttribute('d')).toBe(endMarker.getAttribute('d'))
+    expect(video.paused).toBe(false)
+    video.currentTime = 10.35
+    fireEvent.timeUpdate(video)
+    act(() => frames.shift()!(1350))
+    expect(video.currentTime).toBeCloseTo(10.323)
+    expect(video.paused).toBe(true)
+    expect(playhead.getAttribute('d')).toBe(endMarker.getAttribute('d'))
+
+    fireEvent.click(screen.getByRole('button', { name: 'Play recording' }))
+    fireEvent.play(recordingAudio)
     const pausesBeforePreset = pause.mock.calls.length
     fireEvent.change(screen.getByLabelText('Preset'), {
       target: { value: 'deep' },

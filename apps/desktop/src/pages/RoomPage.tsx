@@ -1,5 +1,5 @@
 import { reportError } from '@/lib/error-toast'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
   ArrowRight,
@@ -8,18 +8,12 @@ import {
   Download,
   Film,
   Link2,
-  ListFilter,
   RefreshCw,
   Users,
   X,
 } from 'lucide-react'
 import {
-  buildAudioTimeline,
   canRecordDialogue,
-  createVoiceEffect,
-  dialogueMatchesRoles,
-  RECORDING_LEAD_IN_SECONDS,
-  RECORDING_TAIL_SECONDS,
   roomProjectForPlayer,
   type DubPack,
   type DubbingProject,
@@ -29,44 +23,25 @@ import {
   type RoomPlayer,
   type ImportProgress,
   type VoiceEffect,
-  type WaveformSnapshot,
 } from '@studio/shared'
 import { Button } from '@/components/ui/button'
 import { ConfirmDialog } from '@/components/ConfirmDialog'
-import { RecordingStudio } from '@/components/RecordingStudio'
-import { AudioLevelMeter } from '@/components/AudioLevelMeter'
-import { WatchDubDialog } from '@/components/WatchDubDialog'
-import { VoiceEffectsPanel } from '@/components/VoiceEffectsPanel'
-import { OverlapWaveform } from '@/components/OverlapWaveform'
+import { DubbingSession } from '@/components/DubbingSession'
 import { PackThumbnail } from '@/components/PackThumbnail'
 import { SessionTopBar } from '@/components/SessionTopBar'
-import { Switch } from '@/components/ui/switch'
-import {
-  appendLiveSample,
-  newLiveTakeWaveform,
-  type LiveTakeWaveform,
-} from '@/lib/live-waveform'
-import { formatCueTime } from '@/lib/format-cue-time'
-
 type RoomInfo = { state: RoomState; playerId: string; address: string }
-const originalVoiceEffect = createVoiceEffect('original')
-
-function firstAssignedDialogueId(state: RoomState, playerId: string) {
-  const roles = roomProjectForPlayer(state, playerId)?.enabledCharacterIds ?? []
-  return state.pack?.dialogues.find((dialogue) =>
-    dialogueMatchesRoles(dialogue, roles),
-  )?.id
+const roomResources = {
+  preview: () => window.studio.roomGetPreviewUrl(),
+  asset: (_packId: string, assetRef: string) => window.studio.roomGetAssetUrl(assetRef),
+  waveform: (_projectId: string, dialogueId: string) => window.studio.roomGetWaveform(dialogueId),
 }
 
-function loadRoomWaveform(_projectId: string, dialogueId: string) {
-  return window.studio.roomGetWaveform(dialogueId)
-}
-
-function roomResourceUrl(url: string, reloadVersion: number) {
-  if (!url || !reloadVersion) return url
-  const resource = new URL(url)
-  resource.searchParams.set('reload', String(reloadVersion))
-  return resource.href
+const roomRecordingActions = {
+  onSaveTake: (input: Parameters<Window['studio']['roomUploadTake']>[0]) => window.studio.roomUploadTake(input),
+  onUpdateTakeGain: (takeId: string, gainDb: number) => window.studio.roomSetTakeGain(takeId, gainDb),
+  onResolveTakeUrl: (takeId: string) => window.studio.roomGetTakeUrl(takeId),
+  onResolveEffectTakeUrl: (dialogueId: string, takeId: string, effect: VoiceEffect, ...gain: [gainDb?: number]) =>
+    window.studio.roomGetEffectTakeUrl(dialogueId, takeId, effect, ...gain),
 }
 
 export function RoomPage({
@@ -130,56 +105,9 @@ export function RoomPage({
     onRoomExitRef.current = onRoomExit
   }, [onRoomExit])
   const [copied, setCopied] = useState<'code' | 'invite' | null>(null)
-  const [selectedDialogueId, setSelectedDialogueId] = useState('')
-  const [previewUrl, setPreviewUrl] = useState('')
-  const [reloadVersion, setReloadVersion] = useState(0)
-  const [recordingActive, setRecordingActive] = useState(false)
-  const [sourceAsset, setSourceAsset] = useState<{
-    ref: string
-    url: string
-  } | null>(null)
-  const [sourceLength, setSourceLength] = useState<{
-    ref: string
-    seconds: number
-  } | null>(null)
   const [busy, setBusy] = useState(false)
-  const [voiceEffectOverrides, setVoiceEffectOverrides] = useState<
-    Record<string, VoiceEffect>
-  >({})
-  const effectSaveRef = useRef<Promise<void>>(Promise.resolve())
-  const [clipPlaying, setClipPlaying] = useState(false)
-  const [playOriginalDuringRecording, setPlayOriginalDuringRecording] =
-    useState(false)
-  const [playClipVideo, setPlayClipVideo] = useState(true)
-  const [fastMode, setFastMode] = useState(false)
-  const [playbackSeconds, setPlaybackSeconds] = useState(0)
-  const [liveTake, setLiveTake] = useState<LiveTakeWaveform | null>(null)
-  const [meterSnapshot, setMeterSnapshot] = useState<{
-    dialogueId: string
-    snapshot: WaveformSnapshot
-  } | null>(null)
-  const [liveLevel, setLiveLevel] = useState(0)
-  const [meterMode, setMeterMode] = useState<
-    'clip' | 'capture' | 'take' | null
-  >(null)
-  const [showClips, setShowClips] = useState(true)
-  const [onlyMyRoles, setOnlyMyRoles] = useState(false)
-  const [characterFilter, setCharacterFilter] = useState('')
   const [showRolePicker, setShowRolePicker] = useState(false)
   const canShowRolePicker = showRolePicker && Boolean(info?.state.pack)
-  const [watchOpen, setWatchOpen] = useState(false)
-  const videoRef = useRef<HTMLVideoElement>(null)
-  const audioRef = useRef<HTMLAudioElement>(null)
-  const playheadFrameRef = useRef<number | null>(null)
-  const playbackModeRef = useRef<'clip' | 'recording' | null>(null)
-  const setRoomPlaybackMode = useCallback(
-    (mode: 'clip' | 'capture' | 'take' | null) => {
-      playbackModeRef.current =
-        mode === 'clip' ? 'clip' : mode ? 'recording' : null
-      setMeterMode(mode)
-    },
-    [],
-  )
   const infoRef = useRef<RoomInfo | null>(null)
   const hasRoom = info !== null
 
@@ -189,13 +117,6 @@ export function RoomPage({
       if (!active) return
       if (room) {
         infoRef.current = room
-        if (room.state.started)
-          setSelectedDialogueId(
-            (current) =>
-              current ||
-              firstAssignedDialogueId(room.state, room.playerId) ||
-              '',
-          )
         setInfo(room)
       }
       setRoomLoaded(true)
@@ -210,8 +131,6 @@ export function RoomPage({
       if (!state || !current) {
         infoRef.current = null
         setInfo(null)
-        setCharacterFilter('')
-        setVoiceEffectOverrides({})
         setShowRolePicker(false)
         setMemberAction(null)
         if (reason === 'kicked' || reason === 'expired') {
@@ -224,47 +143,8 @@ export function RoomPage({
         }
         return
       }
-      setVoiceEffectOverrides((overrides) => {
-        const remaining = { ...overrides }
-        for (const [dialogueId, effect] of Object.entries(overrides)) {
-          if (
-            JSON.stringify(state.project?.voiceEffects?.[dialogueId]) ===
-            JSON.stringify(effect)
-          )
-            delete remaining[dialogueId]
-        }
-        return remaining
-      })
       const next = { ...current, state }
       infoRef.current = next
-      if (state.started) {
-        const previousRoles = Object.entries(current.state.assignments)
-          .filter(([, owner]) => owner === current.playerId)
-          .map(([roleId]) => roleId)
-        const nextRoles = Object.entries(state.assignments)
-          .filter(([, owner]) => owner === current.playerId)
-          .map(([roleId]) => roleId)
-        const rolesChanged =
-          previousRoles.length !== nextRoles.length ||
-          previousRoles.some((roleId) => !nextRoles.includes(roleId))
-        if (rolesChanged)
-          setCharacterFilter((filter) =>
-            filter && !nextRoles.includes(filter) ? '' : filter,
-          )
-        setSelectedDialogueId((selectedId) => {
-          if (
-            selectedId &&
-            (!rolesChanged ||
-              state.pack?.dialogues.some(
-                (dialogue) =>
-                  dialogue.id === selectedId &&
-                  dialogueMatchesRoles(dialogue, nextRoles),
-              ))
-          )
-            return selectedId
-          return firstAssignedDialogueId(state, current.playerId) || ''
-        })
-      }
       setInfo(next)
     })
     return () => {
@@ -349,117 +229,9 @@ export function RoomPage({
     )
   const project =
     state && info ? roomProjectForPlayer(state, info.playerId) : null
-  const myDialogues =
-    state?.pack?.dialogues.filter(
-      (dialogue) =>
-        project && dialogueMatchesRoles(dialogue, project.enabledCharacterIds),
-    ) ?? []
-  const selected =
-    state?.pack?.dialogues.find((item) => item.id === selectedDialogueId) ??
-    state?.pack?.dialogues[0]
-  const selectedVoiceEffect = selected
-    ? (voiceEffectOverrides[selected.id] ??
-      project?.voiceEffects?.[selected.id] ??
-      originalVoiceEffect)
-    : originalVoiceEffect
-  const canRecord = Boolean(
-    state &&
-    info &&
-    selected &&
-    canRecordDialogue(state, info.playerId, selected.id),
-  )
-  const recordingProject =
-    project && !canRecord ? { ...project, enabledCharacterIds: [] } : project
-  const selectedTakes =
-    state?.takes.filter((take) => take.dialogueId === selected?.id) ?? []
-  const meterDialogueId = selected?.id
-  const handleMeterSnapshot = useCallback(
-    (snapshot: WaveformSnapshot) => {
-      if (meterDialogueId)
-        setMeterSnapshot({ dialogueId: meterDialogueId, snapshot })
-    },
-    [meterDialogueId],
-  )
-  const meterData =
-    meterSnapshot && meterSnapshot.dialogueId === meterDialogueId
-      ? meterSnapshot.snapshot
-      : null
-  const meterPeaks =
-    meterMode === 'clip'
-      ? meterData?.original
-      : meterMode === 'take'
-        ? meterData?.take
-        : null
-  const meterIndex =
-    meterData && selected
-      ? Math.floor(
-          ((playbackSeconds -
-            selected.timestampSeconds -
-            meterData.windowStartSeconds) /
-            meterData.windowSeconds) *
-            (meterPeaks?.length ?? 0),
-        )
-      : -1
-  const meterAmplitude =
-    meterMode === 'capture' ? liveLevel : (meterPeaks?.[meterIndex] ?? 0)
-  const meterGain =
-    meterMode === 'take'
-      ? 10 ** ((selectedTakes.find((take) => take.selected)?.gainDb ?? 0) / 20)
-      : 1
-  const meterDb =
-    meterAmplitude > 0 ? 20 * Math.log10(meterAmplitude * meterGain) : -60
-  const visibleDialogues = (state?.pack?.dialogues ?? []).filter((dialogue) =>
-    characterFilter
-      ? dialogue.characterIds.includes(characterFilter)
-      : !onlyMyRoles || myDialogues.some((mine) => mine.id === dialogue.id),
-  )
-  const myCompleted = myDialogues.filter((dialogue) =>
-    state?.takes.some(
-      (take) => take.dialogueId === dialogue.id && take.selected,
-    ),
-  ).length
   const recordedDialogueIds = new Set(
     state?.takes.filter((take) => take.selected).map((take) => take.dialogueId),
   )
-  const selectedIndex =
-    state?.pack?.dialogues.findIndex(
-      (dialogue) => dialogue.id === selected?.id,
-    ) ?? -1
-  const previousAssigned = state?.pack?.dialogues
-    .slice(0, selectedIndex)
-    .reverse()
-    .find(
-      (dialogue) =>
-        myDialogues.some((mine) => mine.id === dialogue.id) &&
-        (!characterFilter || dialogue.characterIds.includes(characterFilter)),
-    )
-  const nextAssigned = state?.pack?.dialogues
-    .slice(selectedIndex + 1)
-    .find(
-      (dialogue) =>
-        myDialogues.some((mine) => mine.id === dialogue.id) &&
-        (!characterFilter || dialogue.characterIds.includes(characterFilter)),
-    )
-  const selectedCueSeconds = selected?.timestampSeconds
-  useEffect(() => {
-    if (!state?.started || !previewUrl || selectedCueSeconds === undefined)
-      return
-    if (videoRef.current) videoRef.current.currentTime = selectedCueSeconds
-    // Keep the displayed cue aligned when the selected dialogue changes.
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    setPlaybackSeconds(selectedCueSeconds)
-  }, [state?.started, previewUrl, selected?.id, selectedCueSeconds])
-  const timeline = useMemo(
-    () =>
-      state?.pack && state.project
-        ? buildAudioTimeline(state.pack, state.project, state.takes)
-        : null,
-    [state],
-  )
-  const watchContentVersion = JSON.stringify({
-    takes: state?.takes,
-    effects: state?.project?.voiceEffects,
-  })
 
   useEffect(() => {
     void window.studio.listPacks().then(
@@ -504,77 +276,6 @@ export function RoomPage({
     (item) => item.id === selectedJoinPackId,
   )
 
-  const packId = state?.pack?.id
-  useEffect(() => {
-    if (!packId || !localPackReady) return
-    let active = true
-    void window.studio.roomGetPreviewUrl().then(
-      (url) => {
-        if (active) setPreviewUrl(roomResourceUrl(url, reloadVersion))
-      },
-      (reason) => {
-        if (active) reportError(reason)
-      },
-    )
-    return () => {
-      active = false
-    }
-  }, [packId, localPackReady, reloadVersion])
-
-  const sourceRef = selected?.sourceRef
-  const handleSourceDuration = useCallback(
-    (seconds: number) => {
-      if (sourceRef)
-        setSourceLength((current) =>
-          current?.ref === sourceRef && current.seconds === seconds
-            ? current
-            : { ref: sourceRef, seconds },
-        )
-    },
-    [sourceRef],
-  )
-  const sourceUrl =
-    sourceAsset && sourceAsset.ref === sourceRef ? sourceAsset.url : ''
-  const sourceDuration =
-    sourceLength && sourceLength.ref === sourceRef ? sourceLength.seconds : 0
-  useEffect(() => {
-    if (!sourceRef || !localPackReady) return
-    let active = true
-    void window.studio.roomGetAssetUrl(sourceRef).then(
-      (url) => {
-        if (active)
-          setSourceAsset({
-            ref: sourceRef,
-            url: roomResourceUrl(url, reloadVersion),
-          })
-      },
-      (reason) => {
-        if (active) reportError(reason)
-      },
-    )
-    return () => {
-      active = false
-    }
-  }, [sourceRef, localPackReady, reloadVersion])
-
-  const resolveTakeUrl = useCallback(
-    (takeId: string) =>
-      window.studio.roomGetTakeUrl(takeId)
-        .then((url) => roomResourceUrl(url, reloadVersion)),
-    [reloadVersion],
-  )
-  const resolveEffectTakeUrl = useCallback(
-    (
-      dialogueId: string,
-      takeId: string,
-      effect: VoiceEffect,
-      ...gain: [gainDb?: number]
-    ) =>
-      window.studio.roomGetEffectTakeUrl(dialogueId, takeId, effect, ...gain)
-        .then((url) => roomResourceUrl(url, reloadVersion)),
-    [reloadVersion],
-  )
-
   async function run(action: () => Promise<unknown>) {
     setBusy(true)
     try {
@@ -584,27 +285,6 @@ export function RoomPage({
     } finally {
       setBusy(false)
     }
-  }
-
-  function changeVoiceEffect(dialogueId: string, effect: VoiceEffect) {
-    if (playbackModeRef.current === 'recording') stopMedia()
-    setVoiceEffectOverrides((current) => ({ ...current, [dialogueId]: effect }))
-    const pending = effectSaveRef.current.then(() =>
-      window.studio.roomSetVoiceEffect(dialogueId, effect),
-    )
-    effectSaveRef.current = pending.then(
-      () => undefined,
-      () => undefined,
-    )
-    void pending.catch((reason: unknown) => {
-      setVoiceEffectOverrides((current) => {
-        if (current[dialogueId] !== effect) return current
-        const remaining = { ...current }
-        delete remaining[dialogueId]
-        return remaining
-      })
-      reportError(reason)
-    })
   }
 
   async function host() {
@@ -708,11 +388,6 @@ export function RoomPage({
         throw reason
       }
       setJoinTarget(null)
-      setSelectedDialogueId(
-        room.state.started
-          ? firstAssignedDialogueId(room.state, room.playerId) || ''
-          : '',
-      )
       infoRef.current = room
       setInfo(room)
     })
@@ -769,7 +444,6 @@ export function RoomPage({
         if (result?.historySaved === false)
           reportError('Some room recordings could not be saved to this device.')
       }
-      setSelectedDialogueId('')
       infoRef.current = null
       setInfo(null)
     })
@@ -827,77 +501,9 @@ export function RoomPage({
       </>
     )
   }
-  async function openWatch() {
-    await effectSaveRef.current
-    setWatchOpen(true)
-  }
-  const stopMedia = useCallback(() => {
-    videoRef.current?.pause()
-    audioRef.current?.pause()
-    setRoomPlaybackMode(null)
-    if (playheadFrameRef.current !== null)
-      cancelAnimationFrame(playheadFrameRef.current)
-    playheadFrameRef.current = null
-    setClipPlaying(false)
-  }, [setRoomPlaybackMode])
-  useEffect(() => stopMedia, [stopMedia])
-  function reloadPack() {
-    if (recordingActive) return
-    stopMedia()
-    setPreviewUrl('')
-    setSourceAsset(null)
-    setSourceLength(null)
-    setMeterSnapshot(null)
-    setLiveTake(null)
-    setPlaybackSeconds(selectedCueSeconds ?? 0)
-    setReloadVersion((version) => version + 1)
-  }
-  const startPlayheadLoop = (position: () => number, end?: number) => {
-    if (playheadFrameRef.current !== null)
-      cancelAnimationFrame(playheadFrameRef.current)
-    const frame = () => {
-      const seconds = position()
-      if (end !== undefined && seconds >= end) {
-        setPlaybackSeconds(end)
-        if (playbackModeRef.current === 'clip') stopMedia()
-        else playheadFrameRef.current = null
-        return
-      }
-      setPlaybackSeconds(seconds)
-      playheadFrameRef.current = requestAnimationFrame(frame)
-    }
-    playheadFrameRef.current = requestAnimationFrame(frame)
-  }
-  const hearClip = () => {
-    const video = videoRef.current
-    const audio = audioRef.current
-    if (!video || !audio || !selected) return
-    if (clipPlaying) {
-      stopMedia()
-      return
-    }
-    video.currentTime = selected.timestampSeconds
-    audio.currentTime = 0
-    setPlaybackSeconds(selected.timestampSeconds)
-    setRoomPlaybackMode('clip')
-    setClipPlaying(true)
-    void Promise.all([...(playClipVideo ? [video.play()] : []), audio.play()])
-      .then(() => {
-        if (playbackModeRef.current === 'clip')
-          startPlayheadLoop(
-            () => selected.timestampSeconds + audio.currentTime,
-            selected.timestampSeconds + sourceDuration,
-          )
-      })
-      .catch((reason) => {
-        stopMedia()
-        reportError(reason)
-      })
-  }
-
   return (
     <MainElement
-      className={`studio-app workspace-page bg-background text-foreground ${embedded ? 'room-embedded' : 'min-h-screen'}`}
+      className={`studio-app workspace-page bg-background text-foreground ${embedded ? 'room-embedded workspace-embedded' : 'min-h-screen'}`}
     >
       {!embedded && (
         <SessionTopBar
@@ -911,7 +517,7 @@ export function RoomPage({
         className={
           embedded
             ? 'space-y-6'
-            : 'mx-auto max-w-[1200px] space-y-6 px-5 py-6 sm:px-8'
+            : 'mx-auto max-w-[1500px] space-y-6 px-5 py-6 sm:px-8'
         }
       >
         {myPlayer?.connected === false && (
@@ -1429,7 +1035,6 @@ export function RoomPage({
                   <div className="multiplayer-pack-art">
                     <RoomPackThumbnail
                       assetRef={state.pack.iconRef}
-                      reloadVersion={reloadVersion}
                     />
                   </div>
                   <div className="multiplayer-lobby-pack-details">
@@ -1478,7 +1083,6 @@ export function RoomPage({
                         >
                           <RoomPackThumbnail
                             assetRef={roleImageRef(state.pack!, character.id)}
-                            reloadVersion={reloadVersion}
                           />
                         </span>
                         <span className="multiplayer-lobby-role-copy">
@@ -1565,587 +1169,32 @@ export function RoomPage({
               LEAVE ROOM
             </Button>
           </dialog>
-        ) : state && !state.started ? (
-          embedded ? null : (
-            <p className="multiplayer-hint mt-8 text-center">
-              Waiting to start. Open In room to see players and roles.
-            </p>
-          )
-        ) : (
-          <>
-            {state?.pack && state.project && project && (
-              <>
-                {!state.started && (
-                  <section className="rounded-2xl border border-border bg-card p-5">
-                    <h2 className="text-xl font-semibold">
-                      {state.pack.metadata.title}
-                    </h2>
-                    <p className="text-sm text-muted-foreground">
-                      {timeline
-                        ? `${timeline.requiredDialogueIds.length - timeline.missingDialogueIds.length} of ${timeline.requiredDialogueIds.length} lines recorded`
-                        : 'Loading progress'}
-                    </p>
-                    <p className="mt-2 text-sm text-muted-foreground">
-                      Choose one or more roles. Each role belongs to one player.
-                    </p>
-                    <div className="mt-3 flex flex-wrap gap-2">
-                      {state.pack.characters.map((character) => {
-                        const owner = state.assignments[character.id]
-                        const player = state.players.find(
-                          (item) => item.id === owner,
-                        )
-                        const canRelease =
-                          owner === info.playerId ||
-                          (isHost && player?.connected === false)
-                        return (
-                          <Button
-                            key={character.id}
-                            size="sm"
-                            variant={
-                              owner === info.playerId ? 'default' : 'outline'
-                            }
-                            disabled={busy || Boolean(owner && !canRelease)}
-                            onClick={() =>
-                              void run(() =>
-                                owner
-                                  ? window.studio.roomReleaseRole(character.id)
-                                  : window.studio.roomClaimRole(character.id),
-                              )
-                            }
-                          >
-                            {character.name}
-                            {player
-                              ? ` · ${player.displayName}${!player.connected ? ' (release)' : ''}`
-                              : ' · Claim'}
-                          </Button>
-                        )
-                      })}
-                    </div>
-                  </section>
-                )}
-                {!state.started && (
-                  <section className="rounded-2xl border border-border bg-card p-5">
-                    <div className="flex flex-wrap items-center justify-between gap-3">
-                      <div>
-                        <h2 className="text-xl font-bold uppercase">
-                          Ready to play?
-                        </h2>
-                        <p className="mt-1 text-sm text-muted-foreground">
-                          {state.readyPlayerIds.length} of{' '}
-                          {connectedPlayers.length} connected players ready.
-                        </p>
-                      </div>
-                      <Button
-                        variant={ready ? 'secondary' : 'default'}
-                        className={
-                          ready ? 'multiplayer-cancel-ready' : undefined
-                        }
-                        disabled={
-                          busy ||
-                          !localPackReady ||
-                          (!isHost && !project.enabledCharacterIds.length)
-                        }
-                        onClick={() =>
-                          void run(() => window.studio.roomSetReady(!ready))
-                        }
-                      >
-                        {ready
-                          ? 'Cancel ready'
-                          : localPackReady
-                            ? 'Ready to play'
-                            : 'Download pack first'}
-                      </Button>
-                    </div>
-                    {isHost ? (
-                      <Button
-                        className="mt-4 w-full"
-                        disabled={busy || !allReady}
-                        onClick={() =>
-                          void run(() => window.studio.roomStart())
-                        }
-                      >
-                        Start game
-                      </Button>
-                    ) : (
-                      <p className="mt-4 text-sm text-muted-foreground">
-                        {ready
-                          ? 'Waiting for Host to start the game.'
-                          : 'Choose your roles and mark yourself ready.'}
-                      </p>
-                    )}
-                  </section>
-                )}
-                {state.started && (
-                  <>
-                    <div className="mb-7 flex flex-wrap items-start justify-between gap-3 pt-8">
-                      <div>
-                        <p className="text-xs uppercase tracking-[0.18em] text-primary">
-                          VOICE PACK / RECORDING SESSION
-                        </p>
-                        <h1 className="mt-2 text-3xl font-semibold">
-                          {state.pack.metadata.title}
-                        </h1>
-                        <p className="mt-2 text-sm text-muted-foreground">
-                          {state.pack.dialogues.length} dialogue instances ·{' '}
-                          {state.pack.characters.length} characters ·{' '}
-                          {myCompleted}/{myDialogues.length} assigned lines
-                          complete
-                        </p>
-                      </div>
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        disabled={recordingActive}
-                        onClick={reloadPack}
-                      >
-                        <RefreshCw aria-hidden="true" /> Reload Pack
-                      </Button>
-                    </div>
-                    <div className="workspace-grid grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_300px]">
-                      <section
-                        aria-label="Dialogue list"
-                        className="order-2 overflow-hidden rounded-lg border border-border bg-card lg:col-start-1 lg:row-start-2"
-                      >
-                        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border p-4">
-                          <div>
-                            <p className="text-[10px] font-bold uppercase text-muted-foreground">
-                              Progress
-                            </p>
-                            <p className="mt-1 text-sm font-bold text-primary">
-                              {myCompleted} / {myDialogues.length} your clips
-                              recorded
-                            </p>
-                          </div>
-                          <button
-                            type="button"
-                            className="flex items-center gap-2 text-xs font-bold text-primary"
-                            onClick={() => setShowClips(!showClips)}
-                          >
-                            <ListFilter className="size-4" />{' '}
-                            {showClips ? 'Hide clips' : 'Show clips'}
-                          </button>
-                        </div>
-                        {showClips && (
-                          <div className="p-3">
-                            <div className="flex flex-wrap items-center gap-2">
-                              <Button
-                                variant={onlyMyRoles ? 'secondary' : 'ghost'}
-                                size="sm"
-                                onClick={() => setOnlyMyRoles(!onlyMyRoles)}
-                              >
-                                {onlyMyRoles ? 'My roles' : 'All roles'}
-                              </Button>
-                              <label className="text-xs text-muted-foreground">
-                                Character{' '}
-                                <select
-                                  value={characterFilter}
-                                  onChange={(event) =>
-                                    setCharacterFilter(event.target.value)
-                                  }
-                                  className="ml-2 rounded border border-border bg-secondary px-2 py-1 text-foreground"
-                                >
-                                  <option value="">All</option>
-                                  {state.pack.characters
-                                    .filter((character) =>
-                                      project.enabledCharacterIds.includes(
-                                        character.id,
-                                      ),
-                                    )
-                                    .map((character) => (
-                                      <option
-                                        key={character.id}
-                                        value={character.id}
-                                      >
-                                        {character.name}
-                                      </option>
-                                    ))}
-                                </select>
-                              </label>
-                            </div>
-                            <div className="mt-3 grid max-h-[430px] gap-1.5 overflow-y-auto sm:grid-cols-2 lg:grid-cols-3">
-                              {visibleDialogues.map((dialogue) => {
-                                const done = state.takes.some(
-                                  (take) =>
-                                    take.dialogueId === dialogue.id &&
-                                    take.selected,
-                                )
-                                return (
-                                  <button
-                                    type="button"
-                                    key={dialogue.id}
-                                    className={`flex h-12 min-w-0 items-center gap-2 rounded border px-3 text-left text-xs ${selected?.id === dialogue.id ? 'border-primary bg-primary/15' : 'border-border bg-secondary'} ${myDialogues.some((mine) => mine.id === dialogue.id) ? '' : 'opacity-55'}`}
-                                    onClick={() => {
-                                      stopMedia()
-                                      setSelectedDialogueId(dialogue.id)
-                                      if (videoRef.current)
-                                        videoRef.current.currentTime =
-                                          dialogue.timestampSeconds
-                                      setPlaybackSeconds(
-                                        dialogue.timestampSeconds,
-                                      )
-                                    }}
-                                  >
-                                    <span className="font-bold text-primary">
-                                      {String(
-                                        state.pack!.dialogues.indexOf(
-                                          dialogue,
-                                        ) + 1,
-                                      ).padStart(2, '0')}
-                                    </span>
-                                    <span className="min-w-0 flex-1 truncate">
-                                      {dialogue.caption || dialogue.sourceRef}
-                                    </span>
-                                    {done && (
-                                      <span
-                                        aria-label="Recorded"
-                                        className="text-primary"
-                                      >
-                                        ✓
-                                      </span>
-                                    )}
-                                  </button>
-                                )
-                              })}
-                            </div>
-                          </div>
-                        )}
-                      </section>
-                      <section className="order-1 space-y-4 lg:col-start-1 lg:row-start-1">
-                        <div className="flex items-stretch gap-3">
-                          <AudioLevelMeter levelDb={meterDb} />
-                          <div
-                            aria-label="Video player"
-                            className="workspace-monitor min-w-0 flex-1 overflow-hidden bg-black"
-                          >
-                            <div className="relative aspect-video w-full bg-black">
-                              <video
-                                ref={videoRef}
-                                src={previewUrl || undefined}
-                                onError={() => {
-                                  if (previewUrl)
-                                    reportError('The video preview could not load. Use Reload Pack to retry.')
-                                }}
-                                muted
-                                playsInline
-                                preload="metadata"
-                                className="absolute inset-0 h-full w-full object-contain"
-                                onLoadedMetadata={(event) => {
-                                  if (selected)
-                                    event.currentTarget.currentTime =
-                                      selected.timestampSeconds
-                                }}
-                                onTimeUpdate={(event) => {
-                                  const video = event.currentTarget
-                                  if (
-                                    playbackModeRef.current &&
-                                    selected &&
-                                    sourceDuration > 0
-                                  ) {
-                                    const end =
-                                      selected.timestampSeconds + sourceDuration
-                                    if (video.currentTime >= end) {
-                                      video.pause()
-                                      if (
-                                        Math.abs(video.currentTime - end) > 0.02
-                                      )
-                                        video.currentTime = end
-                                    }
-                                  } else if (!playbackModeRef.current)
-                                    setPlaybackSeconds(video.currentTime)
-                                }}
-                              />
-                              <audio
-                                ref={audioRef}
-                                src={sourceUrl || undefined}
-                                onError={() => {
-                                  if (sourceUrl)
-                                    reportError('The original clip audio could not load. Use Reload Pack to retry.')
-                                }}
-                                onLoadedMetadata={(event) =>
-                                  setSourceLength({
-                                    ref: sourceRef!,
-                                    seconds: event.currentTarget.duration,
-                                  })
-                                }
-                                onEnded={() => {
-                                  if (playbackModeRef.current === 'clip') {
-                                    if (selected)
-                                      setPlaybackSeconds(
-                                        selected.timestampSeconds +
-                                          sourceDuration,
-                                      )
-                                    stopMedia()
-                                  }
-                                }}
-                              />
-                              {selected && (
-                                <>
-                                  <div className="pointer-events-none absolute left-4 top-4 rounded border border-white/25 bg-black/75 px-2.5 py-1.5 text-[10px] font-black uppercase tracking-wider text-white">
-                                    <span className="mr-2 inline-block size-1.5 rounded-full bg-rose-500 shadow-[0_0_8px_#f43f5e]" />
-                                    Cue{' '}
-                                    <span className="text-amber-300">
-                                      {formatCueTime(playbackSeconds)}
-                                    </span>
-                                  </div>
-                                  <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-black via-black/75 to-transparent px-5 pb-6 pt-16 text-center">
-                                    <div className="flex justify-center gap-2">
-                                      {selected.characterIds.map((id) => (
-                                        <span
-                                          key={id}
-                                          className="bg-primary px-2 py-0.5 text-[10px] font-black uppercase text-primary-foreground"
-                                        >
-                                          {state.pack?.characters.find(
-                                            (character) => character.id === id,
-                                          )?.name ?? id}
-                                        </span>
-                                      ))}
-                                    </div>
-                                    <p className="mt-2 text-lg font-black text-white sm:text-2xl">
-                                      {selected.caption || selected.sourceRef}
-                                    </p>
-                                  </div>
-                                </>
-                              )}
-                            </div>
-                          </div>
-                        </div>
-                        {selected && (
-                          <OverlapWaveform
-                            key={`${reloadVersion}:${selected.id}:${selectedTakes.find((take) => take.selected)?.id ?? 'none'}`}
-                            projectId={project.id}
-                            dialogueId={selected.id}
-                            cueSeconds={selected.timestampSeconds}
-                            playbackSeconds={playbackSeconds}
-                            onSourceDuration={handleSourceDuration}
-                            onSnapshot={handleMeterSnapshot}
-                            loadWaveform={loadRoomWaveform}
-                            liveTakePeaks={
-                              liveTake?.dialogueId === selected.id
-                                ? liveTake.peaks
-                                : undefined
-                            }
-                          />
-                        )}
-                      </section>
-                      <aside className="workspace-sidebar order-3 lg:col-start-2 lg:row-start-1 lg:row-span-2">
-                        {selected && recordingProject && (
-                          <RecordingStudio
-                            key={`${reloadVersion}:${selected.id}`}
-                            project={recordingProject}
-                            dialogue={selected}
-                            takes={selectedTakes}
-                            onChanged={async () => {
-                              setLiveTake(null)
-                            }}
-                            onHearClip={hearClip}
-                            onStopClip={stopMedia}
-                            onRecordingActivityChange={setRecordingActive}
-                            clipPlaying={clipPlaying}
-                            canHearClip={Boolean(sourceUrl && previewUrl)}
-                            maxDurationSeconds={sourceDuration || null}
-                            onRecordingStart={() => {
-                              setRoomPlaybackMode('capture')
-                              setLiveTake(newLiveTakeWaveform(selected.id))
-                              const cue = selected.timestampSeconds
-                              const startedAt = performance.now()
-                              startPlayheadLoop(
-                                () =>
-                                  cue +
-                                  Math.min(
-                                    sourceDuration,
-                                    (performance.now() - startedAt) / 1000,
-                                  ),
-                                cue + sourceDuration,
-                              )
-                              if (
-                                playOriginalDuringRecording &&
-                                audioRef.current
-                              ) {
-                                audioRef.current.currentTime = 0
-                                void audioRef.current
-                                  .play()
-                                  .catch((reason) => reportError(reason))
-                              }
-                              if (playClipVideo && videoRef.current) {
-                                videoRef.current.currentTime =
-                                  selected.timestampSeconds
-                                void videoRef.current
-                                  .play()
-                                  .catch((reason) => reportError(reason))
-                              }
-                            }}
-                            onPreRollStart={() => {
-                              setRoomPlaybackMode('capture')
-                              const cue = selected.timestampSeconds
-                              const startedAt = performance.now()
-                              setPlaybackSeconds(
-                                cue - RECORDING_LEAD_IN_SECONDS,
-                              )
-                              startPlayheadLoop(
-                                () =>
-                                  cue -
-                                  RECORDING_LEAD_IN_SECONDS +
-                                  Math.min(
-                                    RECORDING_LEAD_IN_SECONDS,
-                                    (performance.now() - startedAt) / 1000,
-                                  ),
-                              )
-                            }}
-                            onRecordingStop={(automatic) => {
-                              stopMedia()
-                              setLiveTake(null)
-                              if (automatic)
-                                setPlaybackSeconds(
-                                  selected.timestampSeconds + sourceDuration,
-                                )
-                            }}
-                            onRecordingProgress={(relativeSeconds) =>
-                              setPlaybackSeconds(
-                                selected.timestampSeconds + relativeSeconds,
-                              )
-                            }
-                            onRecordingSample={(elapsedSeconds, amplitude) => {
-                              setLiveLevel(amplitude)
-                              setLiveTake((current) =>
-                                current?.dialogueId === selected.id
-                                  ? appendLiveSample(
-                                      current,
-                                      elapsedSeconds +
-                                        RECORDING_LEAD_IN_SECONDS,
-                                      sourceDuration +
-                                        RECORDING_LEAD_IN_SECONDS +
-                                        RECORDING_TAIL_SECONDS,
-                                      amplitude,
-                                    )
-                                  : current,
-                              )
-                            }}
-                            onPlayRecording={async () => {
-                              stopMedia()
-                              setRoomPlaybackMode('take')
-                              if (videoRef.current) {
-                                videoRef.current.currentTime =
-                                  selected.timestampSeconds
-                                await videoRef.current.play()
-                              }
-                            }}
-                            onSaveTake={window.studio.roomUploadTake}
-                            onUpdateTakeGain={
-                              canRecord
-                                ? window.studio.roomSetTakeGain
-                                : undefined
-                            }
-                            onResolveTakeUrl={resolveTakeUrl}
-                            onResolveEffectTakeUrl={resolveEffectTakeUrl}
-                            voiceEffect={selectedVoiceEffect}
-                            clipPosition={selectedIndex + 1}
-                            clipCount={state.pack.dialogues.length}
-                            canPreviousClip={Boolean(previousAssigned)}
-                            canNextClip={Boolean(nextAssigned)}
-                            onPreviousClip={() => {
-                              if (previousAssigned) {
-                                stopMedia()
-                                setSelectedDialogueId(previousAssigned.id)
-                              }
-                            }}
-                            onNextClip={() => {
-                              if (nextAssigned) {
-                                stopMedia()
-                                setSelectedDialogueId(nextAssigned.id)
-                              }
-                            }}
-                            onChooseRoles={() => setShowRolePicker(true)}
-                            onWatchDub={openWatch}
-                            dubReady={Boolean(
-                              timeline?.requiredDialogueIds.length &&
-                              timeline.missingDialogueIds.length === 0,
-                            )}
-                          />
-                        )}
-                        {selected && project && (
-                          <div className="mt-4 space-y-2.5">
-                            {canRecord && (
-                              <VoiceEffectsPanel
-                                effect={selectedVoiceEffect}
-                                onChange={(effect) =>
-                                  changeVoiceEffect(selected.id, effect)
-                                }
-                              />
-                            )}
-                            {(
-                              [
-                                [
-                                  'Play original audio',
-                                  playOriginalDuringRecording,
-                                  setPlayOriginalDuringRecording,
-                                  'During recording',
-                                ],
-                                [
-                                  'Play clip video',
-                                  playClipVideo,
-                                  setPlayClipVideo,
-                                  'While hearing and recording',
-                                ],
-                                [
-                                  'Fast mode',
-                                  fastMode,
-                                  setFastMode,
-                                  'Faster video export',
-                                ],
-                              ] as const
-                            ).map(([label, checked, change, description]) => (
-                              <div
-                                key={label}
-                                className="flex items-center justify-between gap-3 rounded-lg border border-border bg-card px-3.5 py-3 text-xs"
-                              >
-                                <span>
-                                  <strong className="block">{label}</strong>
-                                  <span className="text-muted-foreground">
-                                    {description}
-                                  </span>
-                                </span>
-                                <Switch
-                                  checked={checked}
-                                  onCheckedChange={change}
-                                  label={label}
-                                />
-                              </div>
-                            ))}
-                          </div>
-                        )}
-                      </aside>
-                    </div>
-                  </>
-                )}
-                {state.project && (
-                  <WatchDubDialog
-                    key={reloadVersion}
-                    project={state.project}
-                    pack={state.pack}
-                    takes={state.takes}
-                    open={watchOpen}
-                    onClose={() => setWatchOpen(false)}
-                    fastMode={fastMode}
-                    mode="room"
-                    contentVersion={watchContentVersion}
-                    completedLines={
-                      timeline
-                        ? timeline.requiredDialogueIds.length -
-                          timeline.missingDialogueIds.length
-                        : 0
-                    }
-                    totalLines={timeline?.requiredDialogueIds.length ?? 0}
-                  />
-                )}
-              </>
-            )}
-            {!state?.pack && (
-              <p className="p-5 text-center">
-                Waiting for the Host to share a Dub Pack project.
-              </p>
-            )}
-          </>
+        ) : !state?.started && !embedded ? (
+          <p className="multiplayer-hint mt-8 text-center">
+            Waiting to start. Open In room to see players and roles.
+          </p>
+        ) : null}
+        {info && state?.started && state.pack && state.project && project && (
+          <DubbingSession
+            key={state.project.id}
+            embedded
+            pack={state.pack}
+            project={project}
+            takes={state.takes}
+            roomProject={state.project}
+            resources={roomResources}
+            mediaAvailable={localPackReady}
+            recordingActions={roomRecordingActions}
+            canRecordDialogue={(dialogueId) => canRecordDialogue(state, info.playerId, dialogueId)}
+            unavailableRoles={Object.entries(state.assignments)
+              .filter(([, owner]) => owner !== info.playerId)
+              .map(([roleId]) => roleId)}
+            rolesBusy={busy}
+            onToggleRole={(roleId, enabled) =>
+              run(() => enabled ? window.studio.roomClaimRole(roleId) : window.studio.roomReleaseRole(roleId))
+            }
+            onSaveVoiceEffect={(dialogueId, effect) => window.studio.roomSetVoiceEffect(dialogueId, effect)}
+          />
         )}
       </div>
       {memberAction && isHost && roomModalOpen && (
@@ -2213,7 +1262,6 @@ export function RoomPage({
                     <span className="multiplayer-role-avatar">
                       <RoomPackThumbnail
                         assetRef={roleImageRef(state.pack!, character.id)}
-                        reloadVersion={reloadVersion}
                       />
                     </span>
                     <span>
@@ -2256,10 +1304,8 @@ function roleImageRef(pack: DubPack, characterId: string): string | undefined {
 
 function RoomPackThumbnail({
   assetRef,
-  reloadVersion,
 }: {
   assetRef?: string
-  reloadVersion: number
 }) {
   const [url, setUrl] = useState('')
   useEffect(() => {
@@ -2267,7 +1313,7 @@ function RoomPackThumbnail({
     let active = true
     void window.studio.roomGetAssetUrl(assetRef).then(
       (value) => {
-        if (active) setUrl(roomResourceUrl(value, reloadVersion))
+        if (active) setUrl(value)
       },
       () => {
         if (active) setUrl('')
@@ -2276,6 +1322,6 @@ function RoomPackThumbnail({
     return () => {
       active = false
     }
-  }, [assetRef, reloadVersion])
+  }, [assetRef])
   return url ? <img src={url} alt="" /> : <Film aria-hidden="true" />
 }

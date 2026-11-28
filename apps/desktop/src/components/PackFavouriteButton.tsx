@@ -23,7 +23,8 @@ export function PackFavouriteButton({
       aria-label={`${label}: ${title}`}
       title={label}
       className={cn(
-        compact && 'absolute top-3 right-3 size-9 bg-card hover:bg-card',
+        'cursor-pointer hover:border-primary/60 hover:text-primary',
+        compact && 'absolute top-3 right-3 size-9 bg-card',
         saved && 'text-primary',
       )}
       onClick={onToggle}

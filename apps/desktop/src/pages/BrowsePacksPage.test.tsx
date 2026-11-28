@@ -185,8 +185,15 @@ it('retries the catalog, opens a listing and adds its selected ZIP to Local pack
   )
   expect(screen.getByRole('button', { name: 'Next page' })).toBeDisabled()
 
+  const catalogScroller = listing.closest<HTMLElement>('.overflow-y-auto')!
+  catalogScroller.scrollTop = 480
+  fireEvent.scroll(catalogScroller)
   fireEvent.click(listing)
   const readMore = await screen.findByRole('button', { name: 'Read more' })
+  const detailsScroller = readMore.closest<HTMLElement>('.overflow-y-auto')!
+  expect(detailsScroller.scrollTop).toBe(0)
+  detailsScroller.scrollTop = 160
+  fireEvent.scroll(detailsScroller)
   const description = within(
     screen.getByRole('region', { name: 'Pack description' }),
   )
@@ -302,7 +309,11 @@ it('retries the catalog, opens a listing and adds its selected ZIP to Local pack
       name: 'Browse packs',
     }),
   )
+  const loadingCatalog = screen.getByRole('status', { name: 'Loading packs' })
+  const returnedScroller = loadingCatalog.closest<HTMLElement>('.overflow-y-auto')!
+  expect(returnedScroller.scrollTop).toBe(0)
   expect(await screen.findByRole('link', { name: 'Second pack' })).toBeVisible()
+  expect(returnedScroller.scrollTop).toBe(480)
   expect(screen.getByRole('button', { name: 'Cancel second.zip' })).toBeEnabled()
   await act(async () => {
     finishSecond({ kind: 'imported', pack: downloadedPack })
@@ -330,6 +341,7 @@ it('retries the catalog, opens a listing and adds its selected ZIP to Local pack
   fireEvent.change(searchBox, { target: { value: '  second pack  ' } })
   fireEvent.click(screen.getByRole('button', { name: 'Search' }))
   expect(await screen.findByText('Page 1')).toBeVisible()
+  expect(returnedScroller.scrollTop).toBe(0)
   expect(searchBox).toHaveValue('second pack')
   expect(browseOnlinePacks).toHaveBeenLastCalledWith(
     1,

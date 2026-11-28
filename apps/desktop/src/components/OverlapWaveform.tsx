@@ -74,19 +74,16 @@ export function OverlapWaveform({
   }, [snapshot, liveTakePeaks])
   const start = snapshot?.windowStartSeconds ?? 0
   const windowSeconds = snapshot?.windowSeconds ?? 1
-  const cueX = (-start / windowSeconds) * 1000
+  const timelineX = (seconds: number) =>
+    Math.max(
+      0,
+      Math.min(1000, ((seconds - cueSeconds - start) / windowSeconds) * 1000),
+    )
+  const cueX = timelineX(cueSeconds)
   const endX = snapshot
-    ? ((snapshot.sourceDurationSeconds - start) / windowSeconds) * 1000
+    ? timelineX(cueSeconds + snapshot.sourceDurationSeconds)
     : cueX
-  const trackStartX = Math.max(0, Math.min(1000, cueX))
-  const trackEndX = Math.max(trackStartX, Math.min(1000, endX))
-  const playheadX = Math.max(
-    0,
-    Math.min(
-      1000,
-      ((playbackSeconds - cueSeconds - start) / windowSeconds) * 1000,
-    ),
-  )
+  const playheadX = timelineX(playbackSeconds)
 
   return (
     <section
@@ -134,9 +131,9 @@ export function OverlapWaveform({
           </pattern>
           <clipPath id={`${svgId}-track`}>
             <rect
-              x={trackStartX}
+              x={cueX}
               y="0"
-              width={trackEndX - trackStartX}
+              width={Math.max(0, endX - cueX)}
               height="140"
             />
           </clipPath>

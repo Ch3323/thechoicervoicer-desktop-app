@@ -21,6 +21,9 @@ module.exports = {
     perMachine: false,
     installerIcon: "build/icon.ico",
     uninstallerIcon: "build/icon.ico",
+    installerHeader: 'build/installerHeader.bmp',
+    installerSidebar: 'build/installerSidebar.bmp',
+    include: 'build/installer.nsh',
   },
   ...(owner && repo ? { publish: [{ provider: 'github', owner, repo, private: false }] } : {}),
 }
