@@ -439,6 +439,23 @@ if (!gotSingleInstanceLock) {
       )
       return { pack, projectId }
     }
+    session.defaultSession.webRequest.onBeforeSendHeaders(
+      { urls: ['https://www.youtube-nocookie.com/embed/*'] },
+      (details, callback) => {
+        const { requestHeaders } = details
+        if (
+          details.resourceType === 'subFrame' &&
+          details.webContentsId === mainWindow?.webContents.id &&
+          !Object.keys(requestHeaders).some(
+            (name) => name.toLowerCase() === 'referer',
+          )
+        ) {
+          // Packaged file:// pages need an explicit referrer for YouTube playback.
+          requestHeaders.Referer = 'https://studio.collaborative.dubbing/'
+        }
+        callback({ requestHeaders })
+      },
+    )
     session.defaultSession.setPermissionRequestHandler(
       (webContents, permission, callback, details) => {
         if (webContents !== mainWindow?.webContents) {
@@ -449,7 +466,7 @@ if (!gotSingleInstanceLock) {
           callback(true)
           return
         }
-        if (permission !== 'media') {
+        if (permission !== 'media' || !details.isMainFrame) {
           callback(false)
           return
         }
@@ -462,7 +479,9 @@ if (!gotSingleInstanceLock) {
       (webContents, permission, _origin, details) =>
         webContents === mainWindow?.webContents &&
         (permission === 'fullscreen' ||
-          (permission === 'media' && details.mediaType !== 'video')),
+          (permission === 'media' &&
+            details.isMainFrame &&
+            details.mediaType !== 'video')),
     )
     const fromMainWindow = (event: Electron.IpcMainInvokeEvent) => {
       if (event.sender !== mainWindow?.webContents)
@@ -1043,6 +1062,11 @@ if (!gotSingleInstanceLock) {
     ipcMain.handle('gamebanana:get-pack', (event, packId: unknown) => {
       fromMainWindow(event)
       return getOnlinePack(onlinePackId.parse(packId))
+    })
+    ipcMain.handle('gamebanana:copy-pack-link', (event, packId: unknown) => {
+      fromMainWindow(event)
+      const id = onlinePackId.parse(packId)
+      clipboard.writeText(`https://gamebanana.com/mods/${id}`)
     })
     ipcMain.handle(
       'gamebanana:archive-contents',

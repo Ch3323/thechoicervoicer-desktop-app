@@ -93,6 +93,7 @@ export interface OnlinePackDetails extends OnlinePackListing {
   summary?: string
   descriptionHtml?: string
   images: { url: string; caption?: string }[]
+  youtubeVideoIds?: string[]
   files: OnlinePackFile[]
   visibility?: string
   ratings: string[]
@@ -290,6 +291,7 @@ export interface DesktopApi {
   ): Promise<OnlinePackPage>
   listOnlinePackCategories(): Promise<OnlinePackCategory[]>
   getOnlinePack(packId: number): Promise<OnlinePackDetails>
+  copyOnlinePackLink(packId: number): Promise<void>
   getOnlinePackArchiveContents(
     packId: number,
     fileId: number,

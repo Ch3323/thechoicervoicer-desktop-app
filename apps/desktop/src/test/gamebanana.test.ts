@@ -82,6 +82,13 @@ it('only resolves an archive listed on the requested GameBanana pack', async () 
     _bIsWithheld: false,
     _aCategory: { _sProfileUrl: 'https://gamebanana.com/mods/cats/48430' },
     _aSuperCategory: { _sProfileUrl: 'https://gamebanana.com/mods/cats/44064' },
+    _aEmbeddedMedia: [
+      'https://www.youtube.com/watch?v=Q8RQ7D5MzW8',
+      'https://youtu.be/Q8RQ7D5MzW8',
+      'https://www.youtube.com.evil.example/watch?v=Q8RQ7D5MzW8',
+      'https://www.youtube.com/embed/invalid',
+      null,
+    ],
     _aFiles: [
       {
         _idRow: 55,
@@ -101,6 +108,9 @@ it('only resolves an archive listed on the requested GameBanana pack', async () 
   await expect(getOnlinePackDownload(34, 55)).resolves.toMatchObject({
     id: 55,
     name: 'example.zip',
+  })
+  await expect(getOnlinePack(34)).resolves.toMatchObject({
+    youtubeVideoIds: ['Q8RQ7D5MzW8'],
   })
   await expect(getOnlinePackDownload(34, 99)).rejects.toThrow(
     /no longer available/,
@@ -151,6 +161,7 @@ it('only resolves an archive listed on the requested GameBanana pack', async () 
     rules: [{ code: 'Rule 1' }],
   })
   expect(withheld.descriptionHtml).toBeUndefined()
+  expect(withheld.youtubeVideoIds).toEqual([])
   expect(withheld.files).toEqual([])
   await expect(getOnlinePackDownload(34, 55)).rejects.toThrow(
     /no longer available/,

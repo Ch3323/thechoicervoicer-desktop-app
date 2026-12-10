@@ -76,6 +76,7 @@ const profile = listing.extend({
     .catch(undefined),
   _sText: optionalText,
   _sDescription: optionalText,
+  _aEmbeddedMedia: z.array(z.unknown()).nullish().catch(undefined),
   _sVersion: optionalText,
   _sLicense: optionalText,
   _aGame: name.nullish(),
@@ -367,6 +368,32 @@ function downloadFiles(record: z.infer<typeof profile>): DownloadFile[] {
   })
 }
 
+function youtubeVideoId(raw: unknown): string | undefined {
+  if (typeof raw !== 'string') return undefined
+  const url = URL.parse(raw)
+  if (
+    !url ||
+    url.protocol !== 'https:' ||
+    url.username ||
+    url.password ||
+    url.port
+  )
+    return undefined
+
+  let id: string | null | undefined
+  if (url.hostname === 'youtu.be') {
+    id = /^\/([^/]+)\/?$/.exec(url.pathname)?.[1]
+  } else if (['www.youtube.com', 'youtube.com', 'm.youtube.com'].includes(url.hostname)) {
+    id =
+      url.pathname === '/watch'
+        ? url.searchParams.get('v')
+        : /^\/(?:embed|shorts)\/([^/]+)\/?$/.exec(url.pathname)?.[1]
+  } else if (url.hostname === 'www.youtube-nocookie.com') {
+    id = /^\/embed\/([^/]+)\/?$/.exec(url.pathname)?.[1]
+  }
+  return id && /^[\w-]{11}$/.test(id) ? id : undefined
+}
+
 export async function getOnlinePack(
   packId: number,
 ): Promise<OnlinePackDetails> {
@@ -381,6 +408,16 @@ export async function getOnlinePack(
         const url = imageUrl(raw, false)
         return url ? [{ url, caption: image?._sCaption || undefined }] : []
       })
+    : []
+  const youtubeVideoIds = readable
+    ? Array.from(
+        new Set(
+          (record._aEmbeddedMedia ?? []).flatMap((raw) => {
+            const id = youtubeVideoId(raw)
+            return id ? [id] : []
+          }),
+        ),
+      )
     : []
   const downloadable = new Set(downloadFiles(record).map((file) => file.id))
   const permissions = [
@@ -405,6 +442,7 @@ export async function getOnlinePack(
       ? record._sText || record._sDescription || undefined
       : undefined,
     images,
+    youtubeVideoIds,
     files: (record._bIsWithheld ? [] : (record._aFiles ?? [])).flatMap(
       (raw) => {
         const file = publicFile.safeParse(raw).data

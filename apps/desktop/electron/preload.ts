@@ -114,6 +114,8 @@ const api: DesktopApi = {
   listOnlinePackCategories: () =>
     ipcRenderer.invoke('gamebanana:pack-categories'),
   getOnlinePack: (packId) => ipcRenderer.invoke('gamebanana:get-pack', packId),
+  copyOnlinePackLink: (packId) =>
+    ipcRenderer.invoke('gamebanana:copy-pack-link', packId),
   getOnlinePackArchiveContents: (packId, fileId) =>
     ipcRenderer.invoke('gamebanana:archive-contents', packId, fileId),
   getOnlinePackActivity: (packId, kind, page, parentPostId) =>

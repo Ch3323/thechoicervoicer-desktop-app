@@ -43,7 +43,8 @@ it('retries the catalog, opens a listing and adds its selected ZIP to Local pack
   const getOnlinePack = vi.fn(async () => ({
     id: 34,
     title: 'Second pack',
-    images: [],
+    images: [{ url: 'https://images.gamebanana.com/example.jpg' }],
+    youtubeVideoIds: ['Q8RQ7D5MzW8'],
     hasContentNotice: false,
     categoryId: 48430,
     descriptionHtml:
@@ -126,10 +127,14 @@ it('retries the catalog, opens a listing and adds its selected ZIP to Local pack
   const getOnlinePackArchiveContents = vi.fn(async () => [
     { name: 'Pack', children: [{ name: 'pack.json' }] },
   ])
+  const copyOnlinePackLink = vi
+    .fn<DesktopApi['copyOnlinePackLink']>()
+    .mockResolvedValue(undefined)
   window.studio = {
     browseOnlinePacks,
     listOnlinePackCategories: async () => [{ id: 48430, name: 'Memes' }],
     getOnlinePack,
+    copyOnlinePackLink,
     getOnlinePackActivity,
     downloadOnlinePack,
     cancelOnlinePackDownload,
@@ -190,6 +195,34 @@ it('retries the catalog, opens a listing and adds its selected ZIP to Local pack
   fireEvent.scroll(catalogScroller)
   fireEvent.click(listing)
   const readMore = await screen.findByRole('button', { name: 'Read more' })
+  const gallery = within(screen.getByRole('region', { name: 'Pack previews' }))
+  const screenshot = gallery.getByRole('button', { name: 'Show screenshot 1' })
+  const video = gallery.getByRole('button', { name: 'Show video 1' })
+  expect(video.querySelector('img')).toHaveAttribute(
+    'src',
+    'https://i.ytimg.com/vi/Q8RQ7D5MzW8/mqdefault.jpg',
+  )
+  expect(screenshot).toHaveAttribute('aria-pressed', 'true')
+  expect(gallery.getByRole('img', { name: 'Screenshot 1 from Second pack' })).toBeVisible()
+  expect(gallery.queryByTitle('Second pack video 1')).toBeNull()
+  fireEvent.click(video)
+  expect(video).toHaveAttribute('aria-pressed', 'true')
+  expect(gallery.queryByRole('img', { name: 'Screenshot 1 from Second pack' })).toBeNull()
+  expect(gallery.getByTitle('Second pack video 1')).toHaveAttribute(
+    'src',
+    'https://www.youtube-nocookie.com/embed/Q8RQ7D5MzW8',
+  )
+  expect(gallery.getByRole('link', { name: 'Watch on YouTube' })).toHaveAttribute(
+    'href',
+    'https://www.youtube.com/watch?v=Q8RQ7D5MzW8',
+  )
+  fireEvent.click(screenshot)
+  expect(screenshot).toHaveAttribute('aria-pressed', 'true')
+  expect(gallery.queryByTitle('Second pack video 1')).toBeNull()
+  expect(gallery.getByRole('img', { name: 'Screenshot 1 from Second pack' })).toBeVisible()
+  fireEvent.click(screen.getByRole('button', { name: 'Copy link' }))
+  expect(copyOnlinePackLink).toHaveBeenCalledWith(34)
+  expect(await screen.findByRole('button', { name: 'Link copied' })).toBeVisible()
   const detailsScroller = readMore.closest<HTMLElement>('.overflow-y-auto')!
   expect(detailsScroller.scrollTop).toBe(0)
   detailsScroller.scrollTop = 160

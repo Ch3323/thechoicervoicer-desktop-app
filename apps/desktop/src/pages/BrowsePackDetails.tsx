@@ -1,16 +1,16 @@
 import { useContext, useEffect, useState } from 'react'
-import { Archive, Download, ListTree } from 'lucide-react'
+import { Archive, Download, Link2, ListTree } from 'lucide-react'
 import type {
   OnlinePackDetails,
   OnlinePackFile,
   OnlinePackListing,
 } from '@studio/shared'
 import { Button } from '@/components/ui/button'
-import { PackPreview } from '@/components/PackPreview'
 import { OnlinePackActivity } from '@/components/OnlinePackActivity'
 import { OnlinePackInfo } from '@/components/OnlinePackInfo'
 import { OnlinePackArchiveDialog } from '@/components/OnlinePackArchiveDialog'
 import { OnlinePackDescription } from '@/components/OnlinePackDescription'
+import { OnlinePackGallery } from '@/components/OnlinePackGallery'
 import { OnlinePackSpinner } from '@/components/OnlinePackSpinner'
 import { PackFavouriteButton } from '@/components/PackFavouriteButton'
 import {
@@ -18,6 +18,7 @@ import {
   OnlinePackRichText,
 } from '@/components/OnlinePackRichText'
 import { OnlinePackDownloadsContext } from '@/hooks/useOnlinePackDownload'
+import { reportError } from '@/lib/error-toast'
 import { formatBytes } from '@/lib/utils'
 
 export function BrowsePackDetails({
@@ -31,9 +32,9 @@ export function BrowsePackDetails({
 }) {
   const [pack, setPack] = useState<OnlinePackDetails | null>()
   const [attempt, setAttempt] = useState(0)
-  const [activeImage, setActiveImage] = useState(0)
   const [revealed, setRevealed] = useState(false)
   const [archiveFile, setArchiveFile] = useState<OnlinePackFile>()
+  const [copiedPackId, setCopiedPackId] = useState<number>()
   const downloads = useContext(OnlinePackDownloadsContext)
 
   useEffect(() => {
@@ -80,12 +81,26 @@ export function BrowsePackDetails({
   const showListingContent =
     !pack.withholdNotice &&
     (!pack.hasContentNotice || (pack.visibility === 'warn' && revealed))
-  const currentImage = pack.images[activeImage]
+  const linkCopied = copiedPackId === pack.id
+
+  async function copyPackLink(id: number) {
+    setCopiedPackId(undefined)
+    try {
+      await window.studio.copyOnlinePackLink(id)
+      setCopiedPackId(id)
+    } catch (error) {
+      reportError(error, 'Couldn’t copy the pack link.')
+    }
+  }
+
   return (
     <>
       <div className="flex flex-wrap items-start justify-between gap-4">
-        <div className="min-w-0">
-          <h1 className="text-3xl font-semibold break-words sm:text-4xl">
+        <div className="min-w-0 flex-[1_1_12rem]">
+          <h1
+            className="truncate text-3xl font-semibold sm:text-4xl"
+            title={pack.title}
+          >
             {pack.title}
           </h1>
           {pack.submitter && (
@@ -99,18 +114,32 @@ export function BrowsePackDetails({
             </p>
           )}
         </div>
-        <PackFavouriteButton
-          title={pack.title}
-          saved={isFavourite}
-          onToggle={() =>
-            onToggleFavourite({
-              ...pack,
-              thumbnailUrl: pack.hasContentNotice
-                ? undefined
-                : pack.images[0]?.url,
-            })
-          }
-        />
+        <div className="flex max-w-full shrink-0 flex-wrap items-center gap-2">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => void copyPackLink(pack.id)}
+          >
+            <Link2 aria-hidden="true" />
+            {linkCopied ? 'Link copied' : 'Copy link'}
+          </Button>
+          <span role="status" className="sr-only">
+            {linkCopied && 'Pack link copied to clipboard.'}
+          </span>
+          <PackFavouriteButton
+            title={pack.title}
+            saved={isFavourite}
+            onToggle={() =>
+              onToggleFavourite({
+                ...pack,
+                thumbnailUrl: pack.hasContentNotice
+                  ? undefined
+                  : pack.images[0]?.url,
+              })
+            }
+          />
+        </div>
       </div>
       {(pack.hasContentNotice || pack.obsolete) && (
         <div className="mt-4 space-y-2 rounded-lg border border-border bg-card p-4 text-sm">
@@ -163,41 +192,13 @@ export function BrowsePackDetails({
       )}
       <div className="mt-6 grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(300px,360px)]">
         <div className="min-w-0 space-y-5">
-          {showListingContent && currentImage && (
-            <section aria-label="Pack screenshots">
-              <div className="overflow-hidden rounded-xl border border-border">
-                <PackPreview
-                  src={currentImage.url}
-                  alt={
-                    currentImage.caption ||
-                    `Screenshot ${activeImage + 1} from ${pack.title}`
-                  }
-                  fit="contain"
-                  eager
-                />
-              </div>
-              {currentImage.caption && (
-                <p className="mt-2 text-sm text-muted-foreground">
-                  {currentImage.caption}
-                </p>
-              )}
-              {pack.images.length > 1 && (
-                <div className="mt-2 flex gap-2 overflow-x-auto p-1">
-                  {pack.images.map(({ url }, index) => (
-                    <button
-                      key={`${url}-${index}`}
-                      type="button"
-                      aria-label={`Show screenshot ${index + 1}`}
-                      aria-pressed={activeImage === index}
-                      onClick={() => setActiveImage(index)}
-                      className="w-20 shrink-0 overflow-hidden rounded-md border border-border focus-visible:outline-2 focus-visible:outline-ring aria-pressed:border-primary"
-                    >
-                      <PackPreview src={url} />
-                    </button>
-                  ))}
-                </div>
-              )}
-            </section>
+          {showListingContent && (
+            <OnlinePackGallery
+              key={pack.id}
+              title={pack.title}
+              images={pack.images}
+              videoIds={pack.youtubeVideoIds}
+            />
           )}
           {showListingContent && pack.descriptionHtml && (
             <OnlinePackDescription html={pack.descriptionHtml} />
